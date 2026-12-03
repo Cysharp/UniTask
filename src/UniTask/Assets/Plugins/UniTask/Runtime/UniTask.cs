@@ -68,8 +68,30 @@ namespace Cysharp.Threading.Tasks
         public UniTask<bool> SuppressCancellationThrow()
         {
             var status = Status;
-            if (status == UniTaskStatus.Succeeded) return CompletedTasks.False;
-            if (status == UniTaskStatus.Canceled) return CompletedTasks.True;
+            if (status == UniTaskStatus.Succeeded)
+            {
+                // Completed pooled sources still need to be consumed to return
+                // to the pool; source-free completions have nothing to consume.
+                if (source != null)
+                {
+                    source.GetResult(token);
+                }
+                return CompletedTasks.False;
+            }
+            if (status == UniTaskStatus.Canceled)
+            {
+                // GetResult may throw OperationCanceledException by contract;
+                // suppress it here so the caller still gets a bool, while the
+                // source is consumed and returned to the pool.
+                try
+                {
+                    source.GetResult(token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                return CompletedTasks.True;
+            }
             return new UniTask<bool>(new IsCanceledSource(source), token);
         }
 
@@ -177,13 +199,18 @@ namespace Cysharp.Threading.Tasks
 
             public bool GetResult(short token)
             {
-                if (source.GetStatus(token) == UniTaskStatus.Canceled)
+                // Always consume the underlying source so pooled implementations
+                // are returned. Catch only OperationCanceledException so the
+                // public API stays exception-free on cancellation.
+                try
+                {
+                    source.GetResult(token);
+                    return false;
+                }
+                catch (OperationCanceledException)
                 {
                     return true;
                 }
-
-                source.GetResult(token);
-                return false;
             }
 
             void IUniTaskSource.GetResult(short token)
@@ -472,6 +499,24 @@ namespace Cysharp.Threading.Tasks
                 return new UniTask<(bool IsCanceled, T Result)>((false, result));
             }
 
+            var status = source.GetStatus(token);
+            if (status == UniTaskStatus.Succeeded)
+            {
+                var value = source.GetResult(token);
+                return new UniTask<(bool IsCanceled, T Result)>((false, value));
+            }
+            if (status == UniTaskStatus.Canceled)
+            {
+                try
+                {
+                    source.GetResult(token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                return new UniTask<(bool IsCanceled, T Result)>((true, default));
+            }
+
             return new UniTask<(bool, T)>(new IsCanceledSource(source), token);
         }
 
@@ -496,13 +541,15 @@ namespace Cysharp.Threading.Tasks
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public (bool, T) GetResult(short token)
             {
-                if (source.GetStatus(token) == UniTaskStatus.Canceled)
+                try
+                {
+                    var result = source.GetResult(token);
+                    return (false, result);
+                }
+                catch (OperationCanceledException)
                 {
                     return (true, default);
                 }
-
-                var result = source.GetResult(token);
-                return (false, result);
             }
 
             [DebuggerHidden]
