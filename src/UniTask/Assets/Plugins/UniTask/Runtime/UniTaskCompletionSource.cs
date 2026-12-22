@@ -676,7 +676,7 @@ namespace Cysharp.Threading.Tasks
                 Interlocked.CompareExchange(ref gate, new object(), null);
             }
 
-            var lockGate = Thread.VolatileRead(ref gate);
+            var lockGate = Volatile.Read(ref gate);
             lock (lockGate) // wait TrySignalCompletion, after status is not pending.
             {
                 if ((UniTaskStatus)intStatus != UniTaskStatus.Pending)
@@ -711,7 +711,7 @@ namespace Cysharp.Threading.Tasks
                     Interlocked.CompareExchange(ref gate, new object(), null);
                 }
 
-                var lockGate = Thread.VolatileRead(ref gate);
+                var lockGate = Volatile.Read(ref gate);
                 lock (lockGate) // wait OnCompleted.
                 {
                     if (singleContinuation != null)
@@ -867,7 +867,7 @@ namespace Cysharp.Threading.Tasks
                 Interlocked.CompareExchange(ref gate, new object(), null);
             }
 
-            var lockGate = Thread.VolatileRead(ref gate);
+            var lockGate = Volatile.Read(ref gate);
             lock (lockGate) // wait TrySignalCompletion, after status is not pending.
             {
                 if ((UniTaskStatus)intStatus != UniTaskStatus.Pending)
@@ -902,7 +902,7 @@ namespace Cysharp.Threading.Tasks
                     Interlocked.CompareExchange(ref gate, new object(), null);
                 }
 
-                var lockGate = Thread.VolatileRead(ref gate);
+                var lockGate = Volatile.Read(ref gate);
                 lock (lockGate) // wait OnCompleted.
                 {
                     if (singleContinuation != null)
