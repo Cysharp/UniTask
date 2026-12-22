@@ -579,7 +579,7 @@ namespace Cysharp.Threading.Tasks
         object singleState;
         List<(Action<object>, object)> secondaryContinuationList;
 
-        int intStatus; // UniTaskStatus
+        volatile int intStatus; // UniTaskStatus
         bool handled = false;
 
         public UniTaskCompletionSource()
@@ -615,10 +615,7 @@ namespace Cysharp.Threading.Tasks
         [DebuggerHidden]
         public bool TrySetCanceled(CancellationToken cancellationToken = default)
         {
-            if (UnsafeGetStatus() != UniTaskStatus.Pending) return false;
-
-            this.cancellationToken = cancellationToken;
-            return TrySignalCompletion(UniTaskStatus.Canceled);
+            return TrySignalCompletion(UniTaskStatus.Canceled, cancellationToken: cancellationToken);
         }
 
         [DebuggerHidden]
@@ -629,10 +626,7 @@ namespace Cysharp.Threading.Tasks
                 return TrySetCanceled(oce.CancellationToken);
             }
 
-            if (UnsafeGetStatus() != UniTaskStatus.Pending) return false;
-
-            this.exception = new ExceptionHolder(ExceptionDispatchInfo.Capture(exception));
-            return TrySignalCompletion(UniTaskStatus.Faulted);
+            return TrySignalCompletion(UniTaskStatus.Faulted, exception: exception);
         }
 
         [DebuggerHidden]
@@ -677,77 +671,90 @@ namespace Cysharp.Threading.Tasks
             }
 
             var lockGate = Volatile.Read(ref gate);
-            lock (lockGate) // wait TrySignalCompletion, after status is not pending.
+            lock (lockGate)
             {
-                if ((UniTaskStatus)intStatus != UniTaskStatus.Pending)
+                if ((UniTaskStatus)intStatus == UniTaskStatus.Pending)
                 {
-                    continuation(state);
+                    if (singleContinuation == null)
+                    {
+                        singleContinuation = continuation;
+                        singleState = state;
+                    }
+                    else
+                    {
+                        if (secondaryContinuationList == null)
+                        {
+                            secondaryContinuationList = new List<(Action<object>, object)>();
+                        }
+                        secondaryContinuationList.Add((continuation, state));
+                    }
                     return;
                 }
-
-                if (singleContinuation == null)
-                {
-                    singleContinuation = continuation;
-                    singleState = state;
-                }
-                else
-                {
-                    if (secondaryContinuationList == null)
-                    {
-                        secondaryContinuationList = new List<(Action<object>, object)>();
-                    }
-                    secondaryContinuationList.Add((continuation, state));
-                }
             }
+
+            continuation(state);
         }
 
         [DebuggerHidden]
-        bool TrySignalCompletion(UniTaskStatus status)
+        bool TrySignalCompletion(UniTaskStatus status, CancellationToken cancellationToken = default, Exception exception = null)
         {
-            if (Interlocked.CompareExchange(ref intStatus, (int)status, (int)UniTaskStatus.Pending) == (int)UniTaskStatus.Pending)
+            if ((UniTaskStatus)intStatus != UniTaskStatus.Pending) return false;
+
+            if (gate == null)
             {
-                if (gate == null)
-                {
-                    Interlocked.CompareExchange(ref gate, new object(), null);
-                }
-
-                var lockGate = Volatile.Read(ref gate);
-                lock (lockGate) // wait OnCompleted.
-                {
-                    if (singleContinuation != null)
-                    {
-                        try
-                        {
-                            singleContinuation(singleState);
-                        }
-                        catch (Exception ex)
-                        {
-                            UniTaskScheduler.PublishUnobservedTaskException(ex);
-                        }
-                    }
-
-                    if (secondaryContinuationList != null)
-                    {
-                        foreach (var (c, state) in secondaryContinuationList)
-                        {
-                            try
-                            {
-                                c(state);
-                            }
-                            catch (Exception ex)
-                            {
-                                UniTaskScheduler.PublishUnobservedTaskException(ex);
-                            }
-                        }
-                    }
-
-                    singleContinuation = null;
-                    singleState = null;
-                    secondaryContinuationList = null;
-                }
-                return true;
+                Interlocked.CompareExchange(ref gate, new object(), null);
             }
-            return false;
+
+            var lockGate = Volatile.Read(ref gate);
+            lock (lockGate)
+            {
+                if ((UniTaskStatus)intStatus != UniTaskStatus.Pending) return false;
+
+                if (status == UniTaskStatus.Faulted)
+                {
+                    this.exception = new ExceptionHolder(ExceptionDispatchInfo.Capture(exception));
+                }
+                else if (status == UniTaskStatus.Canceled)
+                {
+                    this.cancellationToken = cancellationToken;
+                }
+
+                // Publish the winning payload to readers that do not take the lock.
+                intStatus = (int)status;
+            }
+
+            // OnCompleted no longer modifies the continuations once the status is terminal.
+            if (singleContinuation != null)
+            {
+                try
+                {
+                    singleContinuation(singleState);
+                }
+                catch (Exception ex)
+                {
+                    UniTaskScheduler.PublishUnobservedTaskException(ex);
+                }
+            }
+
+            if (secondaryContinuationList != null)
+            {
+                foreach (var (c, state) in secondaryContinuationList)
+                {
+                    try
+                    {
+                        c(state);
+                    }
+                    catch (Exception ex)
+                    {
+                        UniTaskScheduler.PublishUnobservedTaskException(ex);
+                    }
+                }
+            }
+
+            singleContinuation = null;
+            singleState = null;
+            secondaryContinuationList = null;
+            return true;
         }
     }
 
@@ -761,7 +768,7 @@ namespace Cysharp.Threading.Tasks
         object singleState;
         List<(Action<object>, object)> secondaryContinuationList;
 
-        int intStatus; // UniTaskStatus
+        volatile int intStatus; // UniTaskStatus
         bool handled = false;
 
         public UniTaskCompletionSource()
@@ -791,19 +798,13 @@ namespace Cysharp.Threading.Tasks
         [DebuggerHidden]
         public bool TrySetResult(T result)
         {
-            if (UnsafeGetStatus() != UniTaskStatus.Pending) return false;
-
-            this.result = result;
-            return TrySignalCompletion(UniTaskStatus.Succeeded);
+            return TrySignalCompletion(UniTaskStatus.Succeeded, result);
         }
 
         [DebuggerHidden]
         public bool TrySetCanceled(CancellationToken cancellationToken = default)
         {
-            if (UnsafeGetStatus() != UniTaskStatus.Pending) return false;
-
-            this.cancellationToken = cancellationToken;
-            return TrySignalCompletion(UniTaskStatus.Canceled);
+            return TrySignalCompletion(UniTaskStatus.Canceled, cancellationToken: cancellationToken);
         }
 
         [DebuggerHidden]
@@ -814,10 +815,7 @@ namespace Cysharp.Threading.Tasks
                 return TrySetCanceled(oce.CancellationToken);
             }
 
-            if (UnsafeGetStatus() != UniTaskStatus.Pending) return false;
-
-            this.exception = new ExceptionHolder(ExceptionDispatchInfo.Capture(exception));
-            return TrySignalCompletion(UniTaskStatus.Faulted);
+            return TrySignalCompletion(UniTaskStatus.Faulted, exception: exception);
         }
 
         [DebuggerHidden]
@@ -868,77 +866,94 @@ namespace Cysharp.Threading.Tasks
             }
 
             var lockGate = Volatile.Read(ref gate);
-            lock (lockGate) // wait TrySignalCompletion, after status is not pending.
+            lock (lockGate)
             {
-                if ((UniTaskStatus)intStatus != UniTaskStatus.Pending)
+                if ((UniTaskStatus)intStatus == UniTaskStatus.Pending)
                 {
-                    continuation(state);
+                    if (singleContinuation == null)
+                    {
+                        singleContinuation = continuation;
+                        singleState = state;
+                    }
+                    else
+                    {
+                        if (secondaryContinuationList == null)
+                        {
+                            secondaryContinuationList = new List<(Action<object>, object)>();
+                        }
+                        secondaryContinuationList.Add((continuation, state));
+                    }
                     return;
                 }
-
-                if (singleContinuation == null)
-                {
-                    singleContinuation = continuation;
-                    singleState = state;
-                }
-                else
-                {
-                    if (secondaryContinuationList == null)
-                    {
-                        secondaryContinuationList = new List<(Action<object>, object)>();
-                    }
-                    secondaryContinuationList.Add((continuation, state));
-                }
             }
+
+            continuation(state);
         }
 
         [DebuggerHidden]
-        bool TrySignalCompletion(UniTaskStatus status)
+        bool TrySignalCompletion(UniTaskStatus status, T result = default, CancellationToken cancellationToken = default, Exception exception = null)
         {
-            if (Interlocked.CompareExchange(ref intStatus, (int)status, (int)UniTaskStatus.Pending) == (int)UniTaskStatus.Pending)
+            if ((UniTaskStatus)intStatus != UniTaskStatus.Pending) return false;
+
+            if (gate == null)
             {
-                if (gate == null)
-                {
-                    Interlocked.CompareExchange(ref gate, new object(), null);
-                }
-
-                var lockGate = Volatile.Read(ref gate);
-                lock (lockGate) // wait OnCompleted.
-                {
-                    if (singleContinuation != null)
-                    {
-                        try
-                        {
-                            singleContinuation(singleState);
-                        }
-                        catch (Exception ex)
-                        {
-                            UniTaskScheduler.PublishUnobservedTaskException(ex);
-                        }
-                    }
-
-                    if (secondaryContinuationList != null)
-                    {
-                        foreach (var (c, state) in secondaryContinuationList)
-                        {
-                            try
-                            {
-                                c(state);
-                            }
-                            catch (Exception ex)
-                            {
-                                UniTaskScheduler.PublishUnobservedTaskException(ex);
-                            }
-                        }
-                    }
-
-                    singleContinuation = null;
-                    singleState = null;
-                    secondaryContinuationList = null;
-                }
-                return true;
+                Interlocked.CompareExchange(ref gate, new object(), null);
             }
-            return false;
+
+            var lockGate = Volatile.Read(ref gate);
+            lock (lockGate)
+            {
+                if ((UniTaskStatus)intStatus != UniTaskStatus.Pending) return false;
+
+                if (status == UniTaskStatus.Faulted)
+                {
+                    this.exception = new ExceptionHolder(ExceptionDispatchInfo.Capture(exception));
+                }
+                else if (status == UniTaskStatus.Canceled)
+                {
+                    this.cancellationToken = cancellationToken;
+                }
+                else
+                {
+                    this.result = result;
+                }
+
+                // Publish the winning payload to readers that do not take the lock.
+                intStatus = (int)status;
+            }
+
+            // OnCompleted no longer modifies the continuations once the status is terminal.
+            if (singleContinuation != null)
+            {
+                try
+                {
+                    singleContinuation(singleState);
+                }
+                catch (Exception ex)
+                {
+                    UniTaskScheduler.PublishUnobservedTaskException(ex);
+                }
+            }
+
+            if (secondaryContinuationList != null)
+            {
+                foreach (var (c, state) in secondaryContinuationList)
+                {
+                    try
+                    {
+                        c(state);
+                    }
+                    catch (Exception ex)
+                    {
+                        UniTaskScheduler.PublishUnobservedTaskException(ex);
+                    }
+                }
+            }
+
+            singleContinuation = null;
+            singleState = null;
+            secondaryContinuationList = null;
+            return true;
         }
    }
 }
