@@ -305,13 +305,13 @@ namespace Cysharp.Threading.TasksTests
         {
             var cts = new CancellationTokenSource();
 
-            UniTask.DelayFrame(10).ContinueWith(() => cts.Cancel()).Forget();
+            // Cancel before Update polls the token, independent of runner item order.
+            UniTask.DelayFrame(10, PlayerLoopTiming.EarlyUpdate).ContinueWith(() => cts.Cancel()).Forget();
 
             var first = Time.frameCount;
             var canceled = await UniTask.DelayFrame(100, cancellationToken: cts.Token).SuppressCancellationThrow();
 
-            var r = (Time.frameCount - first);
-            (9 < r && r < 11).Should().BeTrue();
+            (Time.frameCount - first).Should().Be(10);
             canceled.Should().Be(true);
         });
 
