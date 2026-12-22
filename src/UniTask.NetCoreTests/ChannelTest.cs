@@ -301,7 +301,7 @@ namespace NetCoreTests
 
                 cts1.Cancel();
 
-                await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta1);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ta1);
                 (await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta2)).CancellationToken.Should().Be(cts1.Token);
             }
             // Token1, Token2 and Cancel2
@@ -322,7 +322,7 @@ namespace NetCoreTests
 
                 cts2.Cancel();
 
-                await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta1);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ta1);
                 (await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta2)).CancellationToken.Should().Be(cts2.Token);
             }
             // Token1 and Cancel1
@@ -342,7 +342,7 @@ namespace NetCoreTests
 
                 cts1.Cancel();
 
-                await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta1);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ta1);
                 (await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta2)).CancellationToken.Should().Be(cts1.Token);
             }
             // Token2 and Cancel2
@@ -362,7 +362,7 @@ namespace NetCoreTests
 
                 cts2.Cancel();
 
-                await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta1);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ta1);
                 (await Assert.ThrowsAsync<OperationCanceledException>(async () => await ta2)).CancellationToken.Should().Be(cts2.Token);
             }
         }
