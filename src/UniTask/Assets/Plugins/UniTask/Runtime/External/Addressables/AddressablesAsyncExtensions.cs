@@ -237,6 +237,10 @@ namespace Cysharp.Threading.Tasks
                 if (cancellationToken.IsCancellationRequested)
                 {
                     completed = true;
+                    if (handle.IsValid())
+                    {
+                        handle.Completed -= completedCallback;
+                    }
                     if (autoReleaseWhenCanceled && handle.IsValid())
                     {
                         Addressables.Release(handle);
@@ -448,6 +452,10 @@ namespace Cysharp.Threading.Tasks
                 if (cancellationToken.IsCancellationRequested)
                 {
                     completed = true;
+                    if (handle.IsValid())
+                    {
+                        handle.Completed -= completedCallback;
+                    }
                     if (autoReleaseWhenCanceled && handle.IsValid())
                     {
                         Addressables.Release(handle);
